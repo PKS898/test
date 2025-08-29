@@ -1,0 +1,143 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: "model-api"
+  namespace: default
+  labels:
+    app: model-api
+spec:
+  replicas: 1
+  selector:                                                                                                                                  
+    matchLabels:
+      app: model-api
+  template:
+    metadata:
+      labels:
+        app: model-api
+    spec:
+      securityContext:
+        runAsUser: 1000
+        runAsGroup: 1000
+        runAsNonRoot: true 
+      affinity:
+        nodeAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            nodeSelectorTerms:
+            - matchExpressions:
+              - key: kubernetes.io/hostname
+                operator: NotIn
+                values:
+                - fio-2
+      imagePullSecrets:
+        - name: regcred
+      containers:
+        - name: "model-api"
+          image: "ghcr.io/sakha-language-processing/model-api:latest"
+          imagePullPolicy: Always
+          envFrom:
+            - secretRef:
+                name: gradio-api-secret
+          ports:
+            - containerPort: 5000
+            - containerPort: 50051
+          resources:
+            requests:
+              cpu: 2000m
+              memory: 5Gi
+              nvidia.com/gpu: 1
+            limits:
+              cpu: 2000m
+              memory: 20Gi
+              nvidia.com/gpu: 1
+
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: model-api
+spec:
+  selector:
+    app: model-api
+  ports:
+    - port: 5000
+      name: model-api-port-8000
+      targetPort: 5000
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: model-api-grpc
+spec:
+  selector:
+    app: model-api
+  ports:
+    - port: 50051
+      name: model-api-grpc
+      targetPort: 50051
+      
+# ---
+# apiVersion:  networking.k8s.io/v1
+# kind: Ingress
+# metadata:
+#   name: model-api
+#   namespace: default
+#   labels:
+#     app: model-api
+#   annotations:
+#     kubernetes.io/ingress.class: nginx
+#     cert-manager.io/cluster-issuer: "letsencrypt-prod"
+# spec:
+#   tls:
+#     - hosts:
+#         - app.ctai.dev
+#       secretName: model-api-tls
+#   ingressClassName: nginx
+#   rules:
+#     - host: app.ctai.dev
+#       http:
+#         paths:
+#           - path: /
+#             pathType: Prefix
+#             backend:
+#               service:
+#                 name: model-api
+#                 port:
+#                   number: 7860
+# ---
+# apiVersion:  networking.k8s.io/v1
+# kind: Ingress
+# metadata:
+#   name: model-api-8000
+#   namespace: default
+#   labels:
+#     app: model-api
+#   annotations:
+#     kubernetes.io/ingress.class: nginx
+#     cert-manager.io/cluster-issuer: "letsencrypt-prod"
+#     # Увеличить максимальный размер тела запроса (по умолчанию 1m)
+#     nginx.ingress.kubernetes.io/proxy-body-size: "2048m"
+    
+#     # Увеличить таймауты
+#     nginx.ingress.kubernetes.io/proxy-connect-timeout: "600"
+#     nginx.ingress.kubernetes.io/proxy-send-timeout: "600" 
+#     nginx.ingress.kubernetes.io/proxy-read-timeout: "600"
+    
+#     # Таймаут для следующего upstream сервера
+#     nginx.ingress.kubernetes.io/proxy-next-upstream-timeout: "600"
+# spec:
+#   tls:
+#     - hosts:
+#         - api.ctai.dev
+#       secretName: model-api-tls-api
+#   ingressClassName: nginx
+#   rules:
+#     - host: api.ctai.dev
+#       http:
+#         paths:
+#           - path: /
+#             pathType: Prefix
+#             backend:
+#               service:
+#                 name: model-api
+#                 port:
+#                   number: 8000

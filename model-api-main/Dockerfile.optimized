@@ -1,0 +1,115 @@
+# Оптимизированный Dockerfile для быстрой сборки
+# Используем более свежую и оптимизированную базу
+FROM python:3.11.13-slim-bookworm AS base
+
+# Устанавливаем системные зависимости одним слоем
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    git \
+    curl \
+    wget \
+    build-essential \
+    ca-certificates \
+    && rm -rf /var/lib/apt/lists/* \
+    && apt-get clean
+
+# Установка Poetry с кешированием
+RUN pip install --no-cache-dir poetry==2.1.3
+
+# Настройки Poetry для оптимизации
+ENV POETRY_NO_INTERACTION=1 \
+    POETRY_VIRTUALENVS_IN_PROJECT=1 \
+    POETRY_VIRTUALENVS_CREATE=1 \
+    POETRY_CACHE_DIR=/tmp/poetry_cache \
+    POETRY_HTTP_TIMEOUT=120 \
+    POETRY_INSTALLER_PARALLEL=true
+
+WORKDIR /app
+
+# ============================================================================
+# STAGE 1: Dependencies installation (кешируется при изменении только зависимостей)
+# ============================================================================
+FROM base AS dependencies
+
+# Копируем только файлы зависимостей для максимального кеширования
+COPY pyproject.toml poetry.lock ./
+RUN touch README.md
+
+# Устанавливаем зависимости в отдельные слои для лучшего кеширования
+# Сначала основные зависимости
+RUN poetry install --only=main --no-root --no-ansi
+
+# Очищаем кеши для экономии места
+RUN poetry cache clear pypi --all && \
+    pip cache purge && \
+    rm -rf /tmp/poetry_cache
+
+# ============================================================================
+# STAGE 2: GPU Runtime (используем более легкий runtime образ)
+# ============================================================================
+FROM nvidia/cuda:12.6.3-cudnn-runtime-ubuntu22.04 AS runtime
+
+# Устанавливаем только Python без лишних пакетов
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    python3.11 \
+    python3.11-venv \
+    python3.11-dev \
+    && rm -rf /var/lib/apt/lists/* \
+    && apt-get clean
+
+# Создаем пользователя для безопасности
+RUN groupadd -r -g 1000 appuser && \
+    useradd -r -u 1000 -g appuser -d /app -s /bin/sh appuser
+
+WORKDIR /app
+
+# Создаем необходимые директории с правильными правами
+RUN mkdir -p /app/.cache /app/.config /app/.local \
+    /app/tts_model /app/stt_model /app/speaker_samples && \
+    chown -R appuser:appuser /app
+
+# Настройка виртуального окружения и путей для кешей
+ENV VIRTUAL_ENV=/app/.venv \
+    PATH="/app/.venv/bin:$PATH" \
+    PYTHONUNBUFFERED=1 \
+    PYTHONDONTWRITEBYTECODE=1 \
+    HOME=/app \
+    XDG_CACHE_HOME=/app/.cache \
+    XDG_CONFIG_HOME=/app/.config \
+    XDG_DATA_HOME=/app/.local/share \
+    MPLCONFIGDIR=/app/.config/matplotlib \
+    HF_HOME=/app/.cache/huggingface \
+    TRANSFORMERS_CACHE=/app/.cache/transformers \
+    TORCH_HOME=/app/.cache/torch
+
+# Копируем виртуальное окружение из первого стейджа
+COPY --from=dependencies --chown=appuser:appuser /app/.venv /app/.venv
+
+# Создаем символические ссылки для Python
+RUN ln -sf /usr/bin/python3.11 /app/.venv/bin/python && \
+    ln -sf /usr/bin/python3.11 /app/.venv/bin/python3 && \
+    ln -sf /usr/bin/python3.11 /app/.venv/bin/python3.11
+
+# Копируем код приложения (это изменяется чаще всего, поэтому в конце)
+COPY --chown=appuser:appuser api/ ./api/
+COPY --chown=appuser:appuser speaker_samples/ ./speaker_samples/
+
+# Убеждаемся, что все директории принадлежат appuser
+RUN chown -R appuser:appuser /app
+
+# Переключаемся на непривилегированного пользователя
+USER appuser
+
+# Настройка для продакшена
+EXPOSE 5000
+
+# Optimized entrypoint
+ENTRYPOINT ["python", "-u", "-m", "gunicorn", "api.main:app", \
+    "-w", "4", \
+    "-k", "uvicorn.workers.UvicornWorker", \
+    "-b", "0.0.0.0:5000", \
+    "--timeout", "600", \
+    "--graceful-timeout", "30", \
+    "--keep-alive", "5", \
+    "--log-level", "info", \
+    "--access-logfile", "-", \
+    "--error-logfile", "-"]

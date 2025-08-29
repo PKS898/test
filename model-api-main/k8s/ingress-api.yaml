@@ -1,0 +1,137 @@
+apiVersion:  networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: model-api-8000
+  namespace: default
+  labels:
+    app: model-api
+  annotations:
+    kubernetes.io/ingress.class: nginx
+    cert-manager.io/cluster-issuer: "letsencrypt-prod"
+    # Увеличить максимальный размер тела запроса (по умолчанию 1m)
+    nginx.ingress.kubernetes.io/proxy-body-size: "2048m"
+    
+    # Увеличить таймауты
+    nginx.ingress.kubernetes.io/proxy-connect-timeout: "600"
+    nginx.ingress.kubernetes.io/proxy-read-timeout: "3600"
+    nginx.ingress.kubernetes.io/proxy-send-timeout: "3600"
+    nginx.ingress.kubernetes.io/server-snippets: |
+      location / {
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_http_version 1.1;
+        proxy_set_header X-Forwarded-Host $http_host;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header X-Forwarded-For $remote_addr;
+        proxy_set_header Host $host;
+        proxy_set_header Connection "upgrade";
+        proxy_cache_bypass $http_upgrade;
+      }
+    # Таймаут для следующего upstream сервера
+    nginx.ingress.kubernetes.io/proxy-next-upstream-timeout: "600"
+spec:
+  tls:
+    - hosts:
+        - api.ctai.dev
+      secretName: model-api-tls-api
+  ingressClassName: nginx
+  rules:
+    - host: api.ctai.dev
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: model-api
+                port:
+                  number: 5000
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: grpc-stt
+  namespace: default
+  labels:
+    app: model-api
+  annotations:
+    kubernetes.io/ingress.class: nginx
+    cert-manager.io/cluster-issuer: "letsencrypt-prod"
+    
+    # Основные настройки для gRPC
+    nginx.ingress.kubernetes.io/backend-protocol: "GRPC"
+    nginx.ingress.kubernetes.io/grpc-backend: "true"
+    
+    # Увеличить размер тела запроса для больших gRPC сообщений
+    nginx.ingress.kubernetes.io/proxy-body-size: "2048m"
+    
+    # Увеличить таймауты для streaming
+    nginx.ingress.kubernetes.io/proxy-connect-timeout: "600"
+    nginx.ingress.kubernetes.io/proxy-send-timeout: "600"
+    nginx.ingress.kubernetes.io/proxy-read-timeout: "600"
+    nginx.ingress.kubernetes.io/proxy-next-upstream-timeout: "600"
+    
+    # Настройки для буферизации (важно для streaming)
+    nginx.ingress.kubernetes.io/proxy-buffering: "off"
+    nginx.ingress.kubernetes.io/proxy-request-buffering: "off"
+    
+    # HTTP/2 настройки (gRPC требует HTTP/2)
+    nginx.ingress.kubernetes.io/http2-push-off: "true"
+    
+    # Дополнительные настройки для стабильности соединения
+    nginx.ingress.kubernetes.io/proxy-http-version: "1.1"
+    nginx.ingress.kubernetes.io/upstream-hash-by: "$request_uri"
+    
+spec:
+  tls:
+    - hosts:
+        - grpc.ctai.dev
+      secretName: grpc-stt-tls
+  ingressClassName: nginx
+  rules:
+    - host: grpc.ctai.dev
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: model-api-grpc
+                port:
+                  number: 50051
+# ---
+# apiVersion:  networking.k8s.io/v1
+# kind: Ingress
+# metadata:
+#   name: gradio-api
+#   namespace: default
+#   labels:
+#     app: gradio-api
+#   annotations:
+#     kubernetes.io/ingress.class: nginx
+#     cert-manager.io/cluster-issuer: "letsencrypt-prod"
+#     nginx.ingress.kubernetes.io/proxy-body-size: "2048m"
+    
+#     # Увеличить таймауты
+#     nginx.ingress.kubernetes.io/proxy-connect-timeout: "600"
+#     nginx.ingress.kubernetes.io/proxy-send-timeout: "600" 
+#     nginx.ingress.kubernetes.io/proxy-read-timeout: "600"
+    
+#     # Таймаут для следующего upstream сервера
+#     nginx.ingress.kubernetes.io/proxy-next-upstream-timeout: "600"
+# spec:
+#   tls:
+#     - hosts:
+#         - app.ctai.dev
+#       secretName: gradio-api-tls
+#   ingressClassName: nginx
+#   rules:
+#     - host: app.ctai.dev
+#       http:
+#         paths:
+#           - path: /
+#             pathType: Prefix
+#             backend:
+#               service:
+#                 name: gradio-api
+#                 port:
+#                   number: 7860
